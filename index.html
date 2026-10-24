@@ -7768,8 +7768,7 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
                 if(f) f.srcdoc = '';
             }
             if(id === 'dice-modal') {
-                const f = document.getElementById('dice-iframe');
-                if(f) f.srcdoc = '';
+                minimizeDiceModal();
             }
             if(id === 'dictation-modal') {
                 const f = document.getElementById('dictation-iframe');
@@ -8473,6 +8472,8 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
   <script>
     const state={isRunning:false,isStopping:false,canStop:false,stopRequested:false,angle:0,speed:0,maxSpeed:0.35,accel:0.006,minSpinMs:1000,startedAt:0,stopStartedAt:0,stopDuration:0,stopFromAngle:0,targetAngle:0,sectors:[{label:'200',color:'#FF5252'},{label:'20',color:'#FFD740'},{label:'40',color:'#40C4FF'},{label:'60',color:'#7C4DFF'},{label:'80',color:'#69F0AE'},{label:'100',color:'#FF4081'}],sectorBag:[],lastTargetIndex:-1,records:[]};
     let selectedStudentId=null, selectedStudentName='';
+    const recordsByClass=new Map();
+    let recordsClassId=null;
     const canvas=document.getElementById('wheelCanvas'), ctx=canvas.getContext('2d');
     const stopBtn=document.getElementById('stopBtn');
     const resultOverlay=document.getElementById('resultOverlay'), resultText=document.getElementById('resultText');
@@ -8486,6 +8487,19 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
       if(!api){ studentList.innerHTML=''; selectedHint.innerText='未连接到积分系统（请在主页面打开本转盘）'; classNameEl.innerText='-'; return; }
       const classes=(api.getClasses&&api.getClasses())||[];
       const currentId=api.getCurrentClassId?api.getCurrentClassId():'';
+      if(recordsClassId!==currentId){
+        recordsClassId=currentId;
+        if(!recordsByClass.has(currentId)) recordsByClass.set(currentId,[]);
+        state.records=recordsByClass.get(currentId);
+        selectedStudentId=null; selectedStudentName='';
+        state.isRunning=false; state.isStopping=false; state.canStop=false; state.stopRequested=false;
+        state.speed=0; state.sectorBag=[]; state.lastTargetIndex=-1;
+        stopBtn.disabled=true;
+        resultOverlay.style.display='none';
+        stopConfetti();
+        selectedHint.innerText='请选择当前班级的学生开始抽奖';
+      }
+      updateRecordUI();
       const currentName=(classes.find(c=>c.id===currentId)||{}).name || '当前班级';
       classNameEl.innerText=currentName;
       refreshStudents();
@@ -8641,12 +8655,26 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         }
 
         function openTimerModal(){ document.getElementById('timer-iframe').srcdoc = getTimerHTML(); document.getElementById('timer-modal').classList.add('show'); }
+        function minimizeDiceModal(){
+            document.getElementById('dice-modal').classList.remove('show');
+            document.getElementById('dice-resume-btn').hidden = false;
+        }
+
         function openDiceModal(){
             const studentsForDice = getActiveStudents().map(student => {
                 const group = getStudentGroup(student);
                 return Object.assign({}, student, { groupName: group ? group.name : '' });
             });
-            document.getElementById('dice-iframe').srcdoc = getDiceHTML(studentsForDice, getGroups());
+            const iframe = document.getElementById('dice-iframe');
+            // Scores can change while minimized; only roster changes require a new draw page.
+            const rosterKey = JSON.stringify([String(currentClassId), new Date().toDateString(),
+                studentsForDice.map(s => [s.id, s.name, s.groupId, s.groupName]),
+                getGroups().map(g => [g.id, g.name])]);
+            if (!iframe.srcdoc || iframe.dataset.rosterKey !== rosterKey) {
+                iframe.srcdoc = getDiceHTML(studentsForDice, getGroups());
+                iframe.dataset.rosterKey = rosterKey;
+            }
+            document.getElementById('dice-resume-btn').hidden = true;
             document.getElementById('dice-modal').classList.add('show');
         }
 
@@ -9970,6 +9998,10 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
             cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
         }
 
+        #dice-modal .dice-minimize-btn { width:auto; border-radius:20px; padding:0 16px; font-size:14px; background:#6554b8; }
+        #dice-resume-btn { position:fixed; right:20px; bottom:24px; z-index:950; border:2px solid white; border-radius:28px; padding:14px 20px; background:#6554b8; color:white; font-size:16px; font-weight:bold; cursor:pointer; box-shadow:0 4px 18px rgba(0,0,0,.25); }
+        #dice-resume-btn[hidden] { display:none; }
+
         .attendance-fullscreen-modal {
             --att-bg: #fff8ef;
             --att-primary: #ffe0bd;
@@ -10457,7 +10489,8 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
 
     <div class="modal-overlay tool-modal" id="wheel-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('wheel-modal')">✕</button> <iframe id="wheel-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
     <div class="modal-overlay tool-modal" id="timer-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('timer-modal')">✕</button> <iframe id="timer-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
-    <div class="modal-overlay tool-modal" id="dice-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('dice-modal')">✕</button> <iframe id="dice-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
+    <button id="dice-resume-btn" type="button" hidden onclick="openDiceModal()">🎲 继续点名</button>
+    <div class="modal-overlay tool-modal" id="dice-modal"> <div class="modal-content"> <button type="button" class="tool-close-btn dice-minimize-btn" onclick="minimizeDiceModal()" title="保留本轮点名记录，返回主页加分">－ 最小化，去加分</button> <iframe id="dice-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
 
     <div class="modal-overlay tool-modal" id="dictation-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('dictation-modal')">✕</button> <iframe id="dictation-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe> </div> </div>
     <div class="modal-overlay tool-modal" id="listen-choice-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('listen-choice-modal')">✕</button> <iframe id="listen-choice-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe> </div> </div>
