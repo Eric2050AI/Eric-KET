@@ -9463,7 +9463,51 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
             });
         }
 
-        function updateScore(id, delta) {
+        function openGiftExchange() {
+            const roster = getActiveStudents(), classId = currentClassId;
+            if (!roster.length) return alert('当前班级暂无学生');
+            const dialog = document.getElementById('gift-dialog');
+            const form = dialog.querySelector('form');
+            const { pupil, cost } = form.elements;
+            const preview = form.querySelector('output');
+            const submit = form.querySelector('[type=submit]');
+            pupil.replaceChildren(new Option('请选择学生', ''));
+            roster.forEach((s,i) => pupil.add(new Option(s.name + ' · ' + s.score + ' 分', String(i))));
+            cost.value = '';
+            function refresh() {
+                const student = roster[pupil.value];
+                const amount = Number(cost.value);
+                const balance = Number(student?.score);
+                submit.disabled = true;
+                if (!student) preview.textContent = '请选择本班学生';
+                else if (!/^[0-9]+$/.test(cost.value) || !Number.isSafeInteger(amount) || amount <= 0)
+                    preview.textContent = cost.value ? '请输入正整数' : '当前积分：' + balance + ' 分';
+                else if (!(amount <= balance)) preview.textContent = '积分不足，当前 ' + balance + ' 分';
+                else {
+                    preview.textContent = student.name + '　' + balance + ' 分 → 剩余 ' + (balance - amount) + ' 分';
+                    submit.disabled = false;
+                    return {student, amount};
+                }
+            }
+            form.oninput = refresh;
+            form.onsubmit = event => {
+                event.preventDefault();
+                const order = refresh();
+                if (!dialog.open || !order) return;
+                const {student, amount} = order;
+                if (classId !== currentClassId || !getActiveStudents().includes(student)) {
+                    dialog.close();
+                    return alert('班级数据已更新，请重新选择学生');
+                }
+                submit.disabled = true;
+                dialog.close();
+                updateScore(student.id, -amount, '礼品兑换');
+            };
+            refresh();
+            dialog.showModal();
+        }
+
+        function updateScore(id, delta, category = currentCategory) {
             const amount = Number(delta);
             if (!Number.isFinite(amount) || amount === 0) return;
             const student = getStudents().find(item => item.id === id);
@@ -9473,7 +9517,7 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
             const now = new Date();
             const dateStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
             const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
-            getLogs().unshift({ date: dateStr, time: timeStr, name: student.name, category: currentCategory, delta: amount, studentId: student.id, scoreAfter: student.score });
+            getLogs().unshift({ date: dateStr, time: timeStr, name: student.name, category, delta: amount, studentId: student.id, scoreAfter: student.score });
             while (getLogs().length > 200) getLogs().pop();
             try { playSound(amount > 0 ? 'add' : 'sub'); } catch (e) {}
             saveData();
@@ -9876,6 +9920,19 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         .sidebar-title{font-size:20px;font-weight:bold;color:var(--primary-dark)}
         .toggle-btn{font-size:12px;cursor:pointer;color:var(--text-light);text-decoration:underline;background:none;box-shadow:none;padding:4px 8px;white-space:nowrap}
         .toggle-btn:hover{color:var(--primary-dark)}
+        #gift-open,#gift-dialog button{cursor:pointer;border:0;border-radius:12px;padding:12px;font-family:inherit;font-size:16px;font-weight:bold}
+        #gift-open{flex:none;margin-top:12px;background:linear-gradient(110deg,#fff2bf,#ffdfbf);color:#91441a;box-shadow:inset 0 0 0 1px #ffce91}
+        #gift-open:hover{filter:brightness(.96)}
+        #gift-dialog{margin:auto;width:min(380px,92vw);box-sizing:border-box;border:0;border-radius:22px;padding:24px;color:#243955;box-shadow:0 16px 64px #17325a33}
+        #gift-dialog::backdrop{background:#10294966}
+        #gift-dialog form{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+        #gift-heading{font-size:22px}
+        #gift-dialog select,#gift-dialog input{display:block;width:100%;box-sizing:border-box;padding:11px;margin-top:6px;border:1px solid #cad8ea;border-radius:10px;background:white;font-size:17px;color:inherit}
+        #gift-dialog output{background:#eff6ff;color:#2155ac;padding:12px;border-radius:10px;text-align:center;font-weight:bold}
+        #gift-dialog footer{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+        #gift-dialog button{background:#edf2f8;color:#46556c}
+        #gift-dialog button[type=submit]{background:#2563eb;color:white}
+        #gift-dialog button:disabled{opacity:.45;cursor:default}
         .ranking-list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
         .rank-item{display:flex;align-items:center;padding:9px;background:var(--bg-color);border-radius:10px;transition:all 0.4s}
         .rank-medal{width:28px;font-size:18px;text-align:center;font-weight:bold;flex-shrink:0}
@@ -10465,6 +10522,17 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
                 <button class="toggle-btn" id="toggle-rank-btn" onclick="toggleTop5()">隐藏低分学生</button>
             </div>
             <div class="ranking-list" id="ranking-list"></div>
+            <button id="gift-open" type="button" onclick="openGiftExchange()">🎁 礼品兑换</button>
+            <dialog id="gift-dialog" aria-labelledby="gift-heading">
+                <form>
+                    <strong id="gift-heading">🎁 礼品兑换</strong>
+                    <label>学生<select name="pupil" required></select></label>
+                    <label>扣除个人积分<input name="cost" inputmode="numeric" autocomplete="off" placeholder="请输入兑换分数" required></label>
+                    <output aria-live="polite"></output>
+                    <footer><button type="button" onclick="this.closest('dialog').close()">取消</button>
+                    <button type="submit" disabled>确认兑换</button></footer>
+                </form>
+            </dialog>
         </div>
     </div>
 
