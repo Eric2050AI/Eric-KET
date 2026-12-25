@@ -9489,7 +9489,32 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
                     return {student, amount};
                 }
             }
-            form.oninput = refresh;
+            const pad = form.querySelector('#gift-pad'), display = form.querySelector('#gift-amount');
+            function showPad(open) {
+                pad.hidden = !open;
+                display.setAttribute('aria-expanded', String(open));
+            }
+            function enter(value) {
+                cost.value = value;
+                display.textContent = value ? '扣除 ' + value + ' 分' : '点此输入兑换积分';
+                refresh();
+            }
+            pad.replaceChildren();
+            for (const digit of ['1','2','3','4','5','6','7','8','9','清空','0','退格']) {
+                const key = document.createElement('button');
+                key.type = 'button';
+                key.textContent = digit;
+                key.onclick = () => {
+                    if (digit === '清空') enter('');
+                    else if (digit === '退格') enter(cost.value.slice(0,-1));
+                    else if (cost.value.length < 15) enter((cost.value + digit).replace(/^0+(?=\d)/,''));
+                };
+                pad.append(key);
+            }
+            display.onclick = () => showPad(pad.hidden);
+            pupil.onchange = () => { enter(''); showPad(true); };
+            enter('');
+            showPad(false);
             form.onsubmit = event => {
                 event.preventDefault();
                 const order = refresh();
@@ -9932,6 +9957,15 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         #gift-dialog footer{display:grid;grid-template-columns:1fr 2fr;gap:10px}
         #gift-dialog button{background:#edf2f8;color:#46556c}
         #gift-dialog button[type=submit]{background:#2563eb;color:white}
+        #gift-dialog{width:min(440px,94vw);max-height:96vh;padding:18px;overflow:auto}
+        #gift-dialog form{gap:10px}
+        #gift-pad:not([hidden]){display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+        #gift-dialog button{touch-action:manipulation;min-height:48px}
+        #gift-dialog #gift-pad button{padding:4px;min-height:clamp(50px,8vh,76px);font-size:26px;color:#214889;background:#edf4ff}
+        #gift-dialog #gift-pad button:nth-child(10),#gift-dialog #gift-pad button:last-child{font-size:19px;background:#fff1df;color:#984823}
+        #gift-dialog #gift-pad button:active{background:#bdd8ff;transform:scale(.96)}
+        #gift-dialog #gift-amount{font-size:22px;background:#fff4d6;color:#854500}
+        @media(max-height:650px) and (min-width:700px){#gift-dialog:has(#gift-pad:not([hidden])){width:680px}#gift-dialog form:has(#gift-pad:not([hidden])){grid-template-columns:1fr 1fr}#gift-pad:not([hidden]){grid-column:2;grid-row:1/6}}
         #gift-dialog button:disabled{opacity:.45;cursor:default}
         .ranking-list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
         .rank-item{display:flex;align-items:center;padding:9px;background:var(--bg-color);border-radius:10px;transition:all 0.4s}
@@ -10527,8 +10561,8 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
                 <form>
                     <strong id="gift-heading">🎁 礼品兑换</strong>
                     <label>学生<select name="pupil" required></select></label>
-                    <label>扣除个人积分<input name="cost" inputmode="numeric" autocomplete="off" placeholder="请输入兑换分数" required></label>
-                    <output aria-live="polite"></output>
+                    <input type="hidden" name="cost"><button type="button" id="gift-amount" aria-controls="gift-pad" aria-expanded="false">点此输入兑换积分</button>
+                    <output aria-live="polite"></output><div id="gift-pad" hidden></div>
                     <footer><button type="button" onclick="this.closest('dialog').close()">取消</button>
                     <button type="submit" disabled>确认兑换</button></footer>
                 </form>
