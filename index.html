@@ -200,7 +200,7 @@
             const head = document.createElement('div'); head.className = 'group-summary-head';
             const title = document.createElement('span'); title.textContent = '👥 小组积分';
             const headActions = document.createElement('div'); headActions.className = 'group-summary-head-actions';
-            const settle = document.createElement('button'); settle.type = 'button'; settle.className = 'group-settle-btn'; settle.textContent = '期末结算'; settle.onclick = settleGroupScores;
+            const settle = document.createElement('button'); settle.type = 'button'; settle.className = 'group-settle-btn'; settle.textContent = termReceipt() ? '已结算明细' : '期末结算'; settle.onclick = settleGroupScores;
             const manage = document.createElement('button'); manage.type = 'button'; manage.className = 'group-manage-btn'; manage.textContent = '分组管理'; manage.onclick = openGroupModal;
             headActions.append(settle, manage); head.append(title, headActions); host.appendChild(head);
             const groups = getGroups();
@@ -244,32 +244,100 @@
             const bonus = Number(student && student.groupBonus);
             return (Number.isFinite(personal) ? personal : 0) + (Number.isFinite(bonus) ? bonus : 0);
         }
+
+        function termReceipt(){
+            return getStudents().find(s=>s.termAward)?.termAward ||
+                getGroups().find(g=>g.termClosed || Number(g.settledScore)>0);
+        }
         function settleGroupScores(){
-            const groups = getGroups();
-            if (!groups.length) { alert('请先添加小组'); return; }
-            const rate = Number(prompt('每多少分小组分兑换 1 分个人可兑换积分？', '5'));
-            if (!Number.isInteger(rate) || rate <= 0) { alert('请输入正整数兑换比例'); return; }
-            const pending = groups.map(group => {
-                const remaining = Math.max(0, Number(group.score || 0) - Number(group.settledScore || 0));
-                const members = getGroupMembers(group.id);
-                return { group, members, bonus: members.length ? Math.floor(remaining / rate) : 0 };
-            }).filter(item => item.bonus > 0);
-            if (!pending.length) { alert('目前没有可以结算的小组分。'); return; }
-            const detail = pending.map(item => `${item.group.name}：每位成员 +${item.bonus} 分`).join('\n');
-            if (!confirm(`本次结算规则：${rate} 分小组分 = 1 分可兑换积分\n\n${detail}\n\n确定结算吗？结算后不会重复计算已结算的小组分。`)) return;
-            saveStateToHistory();
-            const now = new Date();
-            const dateStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-            const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
-            pending.forEach(item => {
-                const consumed = item.bonus * rate;
-                item.group.settledScore = (Number(item.group.settledScore) || 0) + consumed;
-                item.members.forEach(student => { student.groupBonus = (Number(student.groupBonus) || 0) + item.bonus; });
-                getLogs().unshift({ date: dateStr, time: timeStr, name: item.group.name, category: '期末结算', scope: 'settlement', groupId: item.group.id, delta: item.bonus, detail: `每位成员 +${item.bonus}` });
-            });
-            while (getLogs().length > 200) getLogs().pop();
-            saveData();
-            alert('✅ 小组分结算完成，成员的可兑换积分已更新。');
+            if(document.getElementById('termPreview')) return;
+            const closed=termReceipt(), cls=getCurrentClass(), id=currentClassId;
+            const snapshot=JSON.stringify(cls), stored=localStorage.getItem('englishAllClasses');
+            const active=getActiveStudents();
+            const teams=getGroups().map(g=>({g,score:Number(g.score||0),members:active.filter(s=>s.groupId===g.id)}))
+                .filter(t=>t.members.length).sort((a,b)=>b.score-a.score);
+            let rows=[];
+            if(closed){
+                rows=getStudents().map(s=>s.termAward).filter(Boolean);
+                if(!rows.length) return alert('本班已有结算记录，不能重复发放。');
+            }else{
+                if(!teams.length || !(teams[0].score>0)) return alert('暂无可结算的小组积分。');
+                const levels=[...new Set(teams.map(t=>t.score))];
+                for(const {g,score,members} of teams){
+                    const rank=levels.indexOf(score)+1;
+                    const honor=rank===1?1000:rank===2?500:0;
+                    const share=Math.max(0,score)/members.length;
+                    const bonus=Math.round((share+honor)/100)*100;
+                    for(const s of members){
+                        const before=Number(s.score||0);
+                        rows.push({sid:s.id,name:s.name,team:g.name,score,count:members.length,share,honor,before,bonus,after:before+bonus});
+                    }
+                }
+                if(new Set(rows.map(r=>r.sid)).size!==rows.length || rows.some(r=>!Number.isFinite(r.after)))
+                    return alert('请先检查重复的学生编号或异常积分。');
+            }
+            const dlg=document.createElement('dialog');
+            dlg.id='termPreview';
+            dlg.innerHTML=`<style>
+            #termPreview{margin:auto;width:min(960px,94vw);max-height:92vh;padding:20px;border:0;border-radius:20px;color:#29374b;background:white;box-sizing:border-box}
+            #termPreview[open]{display:flex;flex-direction:column;gap:12px}
+            #termPreview::backdrop{background:#17243b88}
+            #termPreview table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:16px;font-variant-numeric:tabular-nums}
+            #termPreview :is(td,th){padding:8px;text-align:center;border-bottom:1px solid #e4eaf3}
+            #termPreview th{position:sticky;top:0;background:#edf3fc}
+            #termPreview td:nth-child(6){color:#087755;font-weight:bold}
+            #termPreview td:last-child{background:#fff5d8;font-weight:bold}
+            #termPreview button{padding:11px 18px;border:none;border-radius:16px;font:bold 16px sans-serif;cursor:pointer}
+            </style><strong style="font-size:22px"></strong><div class="rule"></div>
+            <div style="overflow:auto"><table><thead><tr><th>学生</th><th>小组</th><th>原积分</th><th>小组分 ÷ 人数</th><th>荣誉奖</th><th>个人加分</th><th>结算后</th></tr></thead><tbody></tbody></table></div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="margin-right:auto"></b><button autofocus>取消</button><button style="background:#ffda55">确认加到个人积分</button></div>`;
+            dlg.querySelector('strong').textContent=cls.name+' · '+(closed?'已结算明细':'期末结算预览');
+            const omitted=active.length-rows.length;
+            dlg.querySelector('.rule').textContent=closed?'奖励已计入个人积分，本次仅供查看。':'确认后参与结算的小组积分清零。小组均分加上荣誉奖后，四舍五入到百位。冠军 +1000，亚军 +500，并列同奖。'+(omitted?' 未分组 '+omitted+' 人不加分。':'');
+            const fmt=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
+            for(const r of rows){
+                const tr=dlg.querySelector('tbody').insertRow();
+                for(const v of [r.name,r.team,fmt(r.before),fmt(r.score)+' ÷ '+r.count+' ≈ '+fmt(r.share),'+'+fmt(r.honor),'+'+fmt(r.bonus),fmt(r.after)]) tr.insertCell().textContent=v;
+            }
+            dlg.querySelector('b').textContent=rows.length+' 人 · '+(closed?'已发放':'待发放')+' '+fmt(rows.reduce((n,r)=>n+r.bonus,0))+' 分';
+            const [cancel,ok]=dlg.querySelectorAll('button');
+            dlg.onclose=()=>dlg.remove();
+            cancel.onclick=()=>{dlg.close();dlg.remove();};
+            if(closed){cancel.textContent='关闭';ok.remove();}
+            else ok.onclick=()=>{
+                if(ok.disabled || !dlg.open) return;
+                ok.disabled=true;
+                const commit=()=>{
+                    if(!dlg.open) return;
+                    dlg.close();
+                    if(id!==currentClassId || termReceipt() || JSON.stringify(getCurrentClass())!==snapshot ||
+                        localStorage.getItem('englishAllClasses')!==stored ||
+                        JSON.stringify(reviewNormalizeClass(JSON.parse(stored||'{}')[id]))!==JSON.stringify(reviewNormalizeClass(getCurrentClass())))
+                        return alert('班级数据已变化或已结算，请刷新后核对。');
+                    saveStateToHistory();
+                    const now=new Date(),date=now.toLocaleDateString('sv-SE'),time=now.toTimeString().slice(0,8);
+                    for(const r of rows){
+                        const s=getStudents().find(s=>s.id===r.sid);
+                        s.score=r.after;
+                        s.termAward=r;
+                        getLogs().unshift({date,time,name:s.name,category:'期末结算',scope:'settlement',studentId:s.id,scoreAfter:r.after,groupId:s.groupId,delta:r.bonus,detail:r.team+' · '+r.before+' → '+r.after});
+                    }
+                    teams.forEach(({g})=>{g.termClosed=true;g.score=0;g.settledScore=0;});
+                    getLogs().splice(200);
+                    try{saveData()}catch(err){
+                        console.error(err);
+                        if(localStorage.getItem('englishAllClasses')===stored){
+                            allClasses[id]=JSON.parse(snapshot);historyStack.pop();
+                            return alert('保存失败，未加分。请检查浏览器存储空间。');
+                        }
+                        return alert('请刷新并核对已保存的结算记录。');
+                    }
+                    alert('已将奖励计入 '+rows.length+' 人的个人积分。可点击“已结算明细”查看。');
+                };
+                if(navigator.locks) navigator.locks.request('english-term-award',commit);
+                else commit();
+            };
+            document.body.append(dlg);dlg.showModal();
         }
         function openGroupNumpad(groupId, ev){
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -754,7 +822,7 @@
                 saveData();
             }
         }
-        function resetPoints(){ if(confirm('个人积分、小组分和已结算奖励都清零？')){ saveStateToHistory(); getActiveStudents().forEach(s=>{ s.score=0; s.groupBonus=0; }); getGroups().forEach(g=>{ g.score=0; g.settledScore=0; }); let t=new Date(); let dateStr=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; let timeStr=t.toLocaleTimeString(); getLogs().unshift({date:dateStr,time:timeStr,name:'全体',category:'系统',delta:'清零'}); saveData(); } }
+        function resetPoints(){ if(confirm('个人积分、小组分和已结算奖励都清零？')){ saveStateToHistory(); getStudents().forEach(s=>{delete s.termAward;}); getActiveStudents().forEach(s=>{ s.score=0; s.groupBonus=0; }); getGroups().forEach(g=>{ g.score=0; g.settledScore=0; delete g.termClosed; }); let t=new Date(); let dateStr=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; let timeStr=t.toLocaleTimeString(); getLogs().unshift({date:dateStr,time:timeStr,name:'全体',category:'系统',delta:'清零'}); saveData(); } }
         function deleteAllStudents(){ if(confirm('⚠️ 删除所有学生？')){ saveStateToHistory(); getCurrentClass().students=[]; getGroups().forEach(g=>g.score=0); getCurrentClass().logs=[]; saveData(); } }
         function updateNumpadDisplay(){ document.getElementById('numpad-display').innerText=numpadValue; }
         function numInput(n){ if(numpadValue==="0"||numpadValue==="-0") numpadValue=numpadValue.replace("0",n); else numpadValue+=n; updateNumpadDisplay(); }
@@ -8795,13 +8863,15 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
             const item = group && typeof group === 'object' ? group : {};
             const numericScore = Number(item.score);
             const numericSettledScore = Number(item.settledScore);
+            // 旧版已发奖但未扣组分。仅扣一次，保留结算之后的增减分。
+            const carry = item.termClosed === true && Number.isFinite(numericSettledScore) ? numericSettledScore : 0;
             const fallbackColors = ['#ff9f9f', '#8ec5ff', '#a9df8f', '#d2a8ff', '#ffd27d', '#82d8d8'];
             return {
                 id: String(item.id || ('group_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7))),
                 name: String(item.name || `小组${Number(index) + 1}`),
                 color: String(item.color || fallbackColors[index % fallbackColors.length]),
-                score: Number.isFinite(numericScore) ? numericScore : 0,
-                settledScore: Number.isFinite(numericSettledScore) ? numericSettledScore : 0
+                score: Number.isFinite(numericScore) ? numericScore - carry : 0,
+                termClosed: item.termClosed === true, settledScore: Number.isFinite(numericSettledScore) ? numericSettledScore - carry : 0
             };
         }
 
