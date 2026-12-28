@@ -8725,7 +8725,7 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         function openTimerModal(){ document.getElementById('timer-iframe').srcdoc = getTimerHTML(); document.getElementById('timer-modal').classList.add('show'); }
         function minimizeDiceModal(){
             document.getElementById('dice-modal').classList.remove('show');
-            document.getElementById('dice-resume-btn').hidden = false;
+            showDiceResume();
         }
 
         function openDiceModal(){
@@ -9534,8 +9534,9 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         }
 
         function openGiftExchange() {
-            const roster = getActiveStudents(), classId = currentClassId;
+            const roster = getActiveStudents();
             if (!roster.length) return alert('当前班级暂无学生');
+            const classId = currentClassId;
             const dialog = document.getElementById('gift-dialog');
             const form = dialog.querySelector('form');
             const { pupil, cost } = form.elements;
@@ -10160,7 +10161,7 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
         }
 
         #dice-modal .dice-minimize-btn { width:auto; border-radius:20px; padding:0 16px; font-size:14px; background:#6554b8; }
-        #dice-resume-btn { position:fixed; right:20px; bottom:24px; z-index:950; border:2px solid white; border-radius:28px; padding:14px 20px; background:#6554b8; color:white; font-size:16px; font-weight:bold; cursor:pointer; box-shadow:0 4px 18px rgba(0,0,0,.25); }
+        #dice-resume-btn { position:fixed; right:20px; bottom:104px; touch-action:none; user-select:none; -webkit-user-select:none; z-index:950; border:2px solid white; border-radius:28px; padding:14px 20px; background:#6554b8; color:white; font-size:16px; font-weight:bold; cursor:pointer; box-shadow:0 4px 18px rgba(0,0,0,.25); }
         #dice-resume-btn[hidden] { display:none; }
 
         .attendance-fullscreen-modal {
@@ -10661,7 +10662,77 @@ renderSelectors();loadProfile();renderMap();requestBridgeData();setTimeout(reque
 
     <div class="modal-overlay tool-modal" id="wheel-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('wheel-modal')">✕</button> <iframe id="wheel-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
     <div class="modal-overlay tool-modal" id="timer-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('timer-modal')">✕</button> <iframe id="timer-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
-    <button id="dice-resume-btn" type="button" hidden onclick="openDiceModal()">🎲 继续点名</button>
+    <button id="dice-resume-btn" type="button" hidden title="点击继续点名，拖动调整位置">🎲 继续点名</button>
+    <script>
+    const showDiceResume = (() => {
+        const button = document.getElementById('dice-resume-btn');
+        const gift = document.getElementById('gift-open');
+        const key = 'diceResumePosition.v1';
+        let saved, drag, moved = false;
+        try {
+            const p = JSON.parse(localStorage.getItem(key));
+            if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) saved = p;
+        } catch {}
+
+        function place(point = saved, avoidGift = true) {
+            const w = button.offsetWidth, h = button.offsetHeight;
+            const maxX = document.documentElement.clientWidth - w - 8;
+            const maxY = document.documentElement.clientHeight - h - 8;
+            const clamp = (n, max) => Math.max(8, Math.min(n, max));
+            const x = clamp(point?.x ?? maxX - 12, maxX);
+            const y = clamp(point?.y ?? maxY - 16, maxY);
+            let pos = {x, y};
+            if (avoidGift && gift?.getClientRects().length) {
+                const r = gift.getBoundingClientRect();
+                const left = Math.floor(r.left - w - 12), right = Math.ceil(r.right + 12);
+                const above = Math.floor(r.top - h - 12), below = Math.ceil(r.bottom + 12);
+                if (x > left && x < right && y > above && y < below) {
+                    const options = [{x,y:above}, {x:left,y}, {x:right,y}, {x,y:below}]
+                        .filter(p => p.x >= 8 && p.x <= maxX && p.y >= 8 && p.y <= maxY);
+                    const distance = p => Math.abs(p.x-x) + Math.abs(p.y-y);
+                    pos = options.sort((a,b) => distance(a)-distance(b))[0] || pos;
+                }
+            }
+            Object.assign(button.style, {left:pos.x+'px', top:pos.y+'px', right:'auto', bottom:'auto'});
+            return pos;
+        }
+        button.onpointerdown = e => {
+            if (drag || !e.isPrimary || e.button !== 0) return;
+            moved = false;
+            drag = {id:e.pointerId, x:e.clientX, y:e.clientY, left:button.offsetLeft, top:button.offsetTop};
+            button.setPointerCapture(e.pointerId);
+        };
+        button.onpointermove = e => {
+            if (drag?.id !== e.pointerId) return;
+            const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+            if (!moved && Math.hypot(dx,dy) < 7) return;
+            moved = true;
+            place({x:drag.left+dx, y:drag.top+dy}, false);
+        };
+        button.onpointerup = e => {
+            if (drag?.id !== e.pointerId) return;
+            drag = null;
+            if (!moved) return;
+            saved = place({x:button.offsetLeft, y:button.offsetTop});
+            try { localStorage.setItem(key, JSON.stringify(saved)); } catch {}
+        };
+        button.onlostpointercapture = button.onpointercancel = e => {
+            if (drag?.id !== e.pointerId) return;
+            drag = null;
+            place();
+        };
+        button.onclick = e => {
+            if (!moved || !e.detail) openDiceModal();
+        };
+        function refresh() {
+            if (!button.hidden && !drag) place();
+        }
+        window.addEventListener('resize', refresh);
+        window.addEventListener('scroll', refresh, true);
+        if (gift && window.ResizeObserver) new ResizeObserver(refresh).observe(gift);
+        return () => { button.hidden = false; place(); };
+    })();
+    </script>
     <div class="modal-overlay tool-modal" id="dice-modal"> <div class="modal-content"> <button type="button" class="tool-close-btn dice-minimize-btn" onclick="minimizeDiceModal()" title="保留本轮点名记录，返回主页加分">－ 最小化，去加分</button> <iframe id="dice-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin"></iframe> </div> </div>
 
     <div class="modal-overlay tool-modal" id="dictation-modal"> <div class="modal-content"> <button class="tool-close-btn" onclick="closeModal('dictation-modal')">✕</button> <iframe id="dictation-iframe" class="tool-iframe" sandbox="allow-scripts allow-same-origin allow-downloads"></iframe> </div> </div>
